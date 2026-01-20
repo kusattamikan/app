@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>お天気ダッシュボード Pro</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Chart.js Datalabels Plugin -->
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap');
+        body { font-family: 'Noto Sans JP', sans-serif; background-color: #f8fafc; }
+        
+        /* 天気カードの背景グラデーション */
+        .weather-gradient-sunny { background: linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%); }
+        .weather-gradient-cloudy { background: linear-gradient(135deg, #94a3b8 0%, #475569 100%); }
+        .weather-gradient-rainy { background: linear-gradient(135deg, #60a5fa 0%, #2563eb 100%); }
+        
+        /* ローディングアニメーション */
+        .loading-pulse { animation: pulse 2s infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
+        
+        /* スクロールバー非表示 */
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        /* ボタンのアクティブ/非アクティブ状態 */
+        .area-btn-active { background-color: #1e293b; color: white; border-color: #1e293b; }
+        .area-btn-inactive { background-color: white; color: #64748b; border-color: #e2e8f0; }
+    </style>
+</head>
+<body class="p-4 md:p-8 min-h-screen">
+
+    <div class="max-w-5xl mx-auto">
+        <!-- ヘッダー -->
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+            <div class="flex items-center space-x-3">
+                <div class="w-12 h-12 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-200">
+                    <span class="text-2xl">🌤️</span>
+                </div>
+                <div>
+                    <h1 class="text-2xl font-black text-slate-800 tracking-tight">WeatherPro</h1>
+                    <p id="display-date" class="text-xs text-slate-500 font-bold uppercase tracking-wider">--</p>
+                </div>
+            </div>
+            <div class="flex items-center space-x-2 bg-white p-1.5 rounded-2xl shadow-sm border border-slate-200 w-full md:w-auto relative group">
+                <input id="city-input" type="text" placeholder="都市名を入力 (例: 横浜)" class="flex-1 bg-transparent px-3 py-2 outline-none text-sm font-medium w-full md:w-64" onkeypress="if(event.key === 'Enter') getWeatherBySearch()">
+                <button onclick="getWeatherBySearch()" class="bg-slate-800 text-white px-5 py-2 rounded-xl text-sm font-bold hover:bg-slate-700 transition flex-shrink-0">検索</button>
+            </div>
+        </div>
+
+        <!-- 地方選択タブ -->
+        <div class="mb-4 overflow-x-auto hide-scrollbar flex space-x-2 pb-2">
+            <button onclick="changeRegion('hokkaido')" class="region-btn flex-shrink-0 px-4 py-2 rounded-xl text-xs font-bold transition border">北海道</button>
+            <button onclick="changeRegion('tohoku')" class="region-btn flex-shrink-0 px-4 py-2 rounded-xl text-xs font-bold transition border">東北</button>
+            <button onclick="changeRegion('kanto')" class="region-btn flex-shrink-0 px-4 py-2 rounded-xl text-xs font-bold transition border">関東</button>
+            <button onclick="changeRegion('chubu')" class="region-btn flex-shrink-0 px-4 py-2 rounded-xl text-xs font-bold transition border">中部</button>
+            <button onclick="changeRegion('kinki')" class="region-btn flex-shrink-0 px-4 py-2 rounded-xl text-xs font-bold transition border">近畿</button>
+            <button onclick="changeRegion('chugoku')" class="region-btn flex-shrink-0 px-4 py-2 rounded-xl text-xs font-bold transition border">中国</button>
+            <button onclick="changeRegion('shikoku')" class="region-btn flex-shrink-0 px-4 py-2 rounded-xl text-xs font-bold transition border">四国</button>
+            <button onclick="changeRegion('kyushu')" class="region-btn flex-shrink-0 px-4 py-2 rounded-xl text-xs font-bold transition border">九州沖縄</button>
+        </div>
+
+        <!-- エリアナビゲーション（パンくずリスト） -->
+        <div id="area-nav" class="hidden mb-2 flex items-center gap-2 text-sm font-bold text-slate-500">
+            <!-- JSで動的に更新 -->
+        </div>
+
+        <!-- サブエリア選択（都道府県 または 市町村） -->
+        <div id="sub-area-selector" class="mb-8 flex flex-wrap gap-2 animate-in fade-in duration-500 min-h-[40px]">
+            <!-- JSで動的に生成 -->
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <!-- メインセクション -->
+            <div class="lg:col-span-8 space-y-6">
+                <!-- 天気カード -->
+                <div id="weather-card" class="weather-gradient-sunny text-white rounded-[2.5rem] p-8 shadow-xl relative overflow-hidden flex flex-col md:flex-row justify-between items-center transition-all duration-700">
+                    <div class="relative z-10 text-center md:text-left">
+                        <span id="display-region" class="text-white/70 font-bold text-sm tracking-widest uppercase">地域</span>
+                        <h2 id="display-city" class="text-4xl md:text-5xl font-black mb-6 drop-shadow-md">--</h2>
+                        <div class="flex items-center justify-center md:justify-start gap-4">
+                            <span id="display-temp" class="text-8xl font-black tracking-tighter">--</span>
+                            <div class="text-left">
+                                <span class="text-3xl font-bold block">°C</span>
+                                <span id="display-desc" class="text-lg font-medium opacity-90 px-3 py-0.5 bg-white/20 rounded-full">--</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="relative z-10 mt-8 md:mt-0">
+                        <div id="weather-icon" class="text-[120px] filter drop-shadow-2xl animate-bounce" style="animation-duration: 3s">☀️</div>
+                    </div>
+                </div>
+
+                <!-- 3時間おきの予報 -->
+                <div id="three-hour-section" class="bg-white rounded-[2rem] p-6 shadow-sm border border-slate-200 overflow-hidden">
+                    <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2 text-sm">
+                        <span>🕒</span> 3時間おきの予報
+                    </h3>
+                    <div id="three-hour-forecast" class="flex space-x-6 overflow-x-auto pb-4 hide-scrollbar">
+                        <!-- JSで動的に生成 -->
+                    </div>
+                </div>
+
+                <!-- グラフ -->
+                <div id="chart-section" class="bg-white rounded-[2rem] p-6 shadow-sm border border-slate-200">
+                    <h3 class="font-bold text-slate-800 mb-6 flex items-center gap-2 text-sm">
+                        <span>📊</span> 24時間の気温推移（予測）
+                    </h3>
+                    <div class="h-[240px] w-full px-2">
+                        <canvas id="hourlyChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- 詳細グリッド -->
+                <div id="details-section" class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    <div class="bg-white p-4 rounded-3xl border border-slate-200 shadow-sm text-center">
+                        <p class="text-slate-400 text-[10px] font-bold mb-1 uppercase">湿度</p>
+                        <p id="display-humidity" class="text-lg font-black text-slate-700">--</p>
+                    </div>
+                    <div class="bg-white p-4 rounded-3xl border border-slate-200 shadow-sm text-center">
+                        <p class="text-slate-400 text-[10px] font-bold mb-1 uppercase">風速</p>
+                        <p id="display-wind" class="text-lg font-black text-slate-700">--</p>
+                    </div>
+                    <div class="bg-white p-4 rounded-3xl border border-slate-200 shadow-sm text-center">
+                        <p class="text-slate-400 text-[10px] font-bold mb-1 uppercase">降水確率</p>
+                        <p id="display-rain" class="text-lg font-black text-slate-700">--</p>
+                    </div>
+                    <div class="bg-white p-4 rounded-3xl border border-slate-200 shadow-sm text-center">
+                        <p class="text-slate-400 text-[10px] font-bold mb-1 uppercase">体感温度</p>
+                        <p id="feels-like" class="text-lg font-black text-slate-700">--</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- サイドセクション -->
+            <div class="lg:col-span-4 space-y-6">
+                <!-- AI ガイド -->
+                <div id="ai-section" class="bg-slate-900 text-white rounded-[2.5rem] p-7 shadow-xl relative overflow-hidden group">
+                    <div class="relative z-10">
+                        <div class="flex items-center gap-2 mb-4">
+                            <span class="bg-blue-500 p-1.5 rounded-lg text-xs">✨</span>
+                            <h3 class="font-black tracking-tight text-sm">AI 過ごし方アドバイス</h3>
+                        </div>
+                        <div id="ai-loader" class="space-y-3 py-4 hidden">
+                            <div class="h-2.5 bg-white/10 rounded w-full loading-pulse"></div>
+                            <div class="h-2.5 bg-white/10 rounded w-4/5 loading-pulse"></div>
+                        </div>
+                        <p id="ai-advice" class="text-xs text-slate-300 leading-relaxed font-medium">読み込み中...</p>
+                        <div class="mt-6 pt-5 border-t border-white/10 grid grid-cols-2 gap-4">
+                            <div>
+                                <p class="text-[9px] text-slate-500 font-black mb-1 uppercase">服装</p>
+                                <p id="clothing-index" class="text-xs font-bold text-blue-400">--</p>
+                            </div>
+                            <div>
+                                <p class="text-[9px] text-slate-500 font-black mb-1 uppercase">洗濯</p>
+                                <p id="laundry-index" class="text-xs font-bold text-green-400">--</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 週間予報 -->
+                <div id="forecast-section" class="bg-white rounded-[2.5rem] p-7 shadow-sm border border-slate-200">
+                    <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2 text-sm">
+                        <span>🗓️</span> 週間予報
+                    </h3>
+                    <div id="forecast-list" class="space-y-4"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // GitHubで公開する際は、ここにGeminiのAPIキーを入力してください
+        // キーがない場合でも、天気予報の表示機能は（モックデータで）動作します
+        const apiKey = ""; 
+
+        let currentChart = null;
+        let currentRegionKey = 'kanto';
+
+        // Chart.jsプラグインの登録
+        Chart.register(ChartDataLabels);
+
+        // 地域データ定義
+        const regions = {
+            hokkaido: ["北海道"],
+            tohoku: ["青森県", "岩手県", "宮城県", "秋田県", "山形県", "福島県"],
+            kanto: ["茨城県", "栃木県", "群馬県", "埼玉県", "千葉県", "東京都", "神奈川県"],
+            chubu: ["新潟県", "富山県", "石川県", "福井県", "山梨県", "長野県", "岐阜県", "静岡県", "愛知県"],
+            kinki: ["三重県", "滋賀県", "京都府", "大阪府", "兵庫県", "奈良県", "和歌山県"],
+            chugoku: ["鳥取県", "島根県", "岡山県", "広島県", "山口県"],
+            shikoku: ["徳島県", "香川県", "愛媛県", "高知県"],
+            kyushu: ["福岡県", "佐賀県", "長崎県", "熊本県", "大分県", "宮崎県", "鹿児島県", "沖縄県"]
+        };
+
+        // 市町村データ定義 (主要都市)
+        const cityData = {
+            "北海道": ["札幌市", "函館市", "小樽市", "旭川市", "釧路市", "帯広市", "北見市"],
+            "青森県": ["青森市", "弘前市", "八戸市", "五所川原市", "十和田市", "むつ市"],
+            "岩手県": ["盛岡市", "宮古市", "大船渡市", "花巻市", "北上市", "久慈市", "一関市"],
+            "宮城県": ["仙台市", "石巻市", "塩竈市", "気仙沼市", "白石市", "名取市"],
+            "秋田県": ["秋田市", "能代市", "横手市", "大館市", "男鹿市", "湯沢市"],
+            "山形県": ["山形市", "米沢市", "鶴岡市", "酒田市", "新庄市", "寒河江市"],
+            "福島県": ["福島市", "会津若松市", "郡山市", "いわき市", "白河市", "須賀川市"],
+            "茨城県": ["水戸市", "日立市", "土浦市", "古河市", "石岡市", "つくば市"],
+            "栃木県": ["宇都宮市", "足利市", "栃木市", "佐野市", "鹿沼市", "日光市"],
+            "群馬県": ["前橋市", "高崎市", "桐生市", "伊勢崎市", "太田市", "沼田市"],
+            "埼玉県": ["さいたま市", "川越市", "熊谷市", "川口市", "行田市", "秩父市", "所沢市"],
+            "千葉県": ["千葉市", "銚子市", "市川市", "船橋市", "館山市", "木更津市", "松戸市", "成田市"],
+            "東京都": ["千代田区", "新宿区", "世田谷区", "渋谷区", "八王子市", "立川市", "武蔵野市", "青梅市", "大島町", "小笠原村"],
+            "神奈川県": ["横浜市", "川崎市", "相模原市", "横須賀市", "平塚市", "鎌倉市", "藤沢市", "小田原市", "箱根町"],
+            "新潟県": ["新潟市", "長岡市", "三条市", "柏崎市", "新発田市", "小千谷市", "上越市", "佐渡市"],
+            "富山県": ["富山市", "高岡市", "魚津市", "氷見市", "滑川市", "黒部市"],
+            "石川県": ["金沢市", "七尾市", "小松市", "輪島市", "珠洲市", "加賀市"],
+            "福井県": ["福井市", "敦賀市", "小浜市", "大野市", "勝山市", "鯖江市"],
+            "山梨県": ["甲府市", "富士吉田市", "都留市", "山梨市", "大月市", "韮崎市"],
+            "長野県": ["長野市", "松本市", "上田市", "岡谷市", "飯田市", "諏訪市", "軽井沢町"],
+            "岐阜県": ["岐阜市", "大垣市", "高山市", "多治見市", "関市", "中津川市"],
+            "静岡県": ["静岡市", "浜松市", "沼津市", "熱海市", "三島市", "富士宮市", "伊東市"],
+            "愛知県": ["名古屋市", "豊橋市", "岡崎市", "一宮市", "瀬戸市", "半田市", "豊田市"],
+            "三重県": ["津市", "四日市市", "伊勢市", "松阪市", "桑名市", "鈴鹿市", "伊賀市"],
+            "滋賀県": ["大津市", "彦根市", "長浜市", "近江八幡市", "草津市", "甲賀市"],
+            "京都府": ["京都市", "福知山市", "舞鶴市", "綾部市", "宇治市", "宮津市"],
+            "大阪府": ["大阪市", "堺市", "岸和田市", "豊中市", "池田市", "吹田市", "高槻市", "東大阪市"],
+            "兵庫県": ["神戸市", "姫路市", "尼崎市", "明石市", "西宮市", "洲本市", "豊岡市"],
+            "奈良県": ["奈良市", "大和高田市", "大和郡山市", "天理市", "橿原市", "桜井市"],
+            "和歌山県": ["和歌山市", "海南市", "橋本市", "有田市", "御坊市", "田辺市", "新宮市"],
+            "鳥取県": ["鳥取市", "米子市", "倉吉市", "境港市"],
+            "島根県": ["松江市", "浜田市", "出雲市", "益田市", "大田市", "安来市"],
+            "岡山県": ["岡山市", "倉敷市", "津山市", "玉野市", "笠岡市", "井原市"],
+            "広島県": ["広島市", "呉市", "竹原市", "三原市", "尾道市", "福山市"],
+            "山口県": ["下関市", "宇部市", "山口市", "萩市", "防府市", "下松市", "岩国市"],
+            "徳島県": ["徳島市", "鳴門市", "小松島市", "阿南市", "吉野川市", "美馬市"],
+            "香川県": ["高松市", "丸亀市", "坂出市", "善通寺市", "観音寺市", "さぬき市"],
+            "愛媛県": ["松山市", "今治市", "宇和島市", "八幡浜市", "新居浜市", "西条市"],
+            "高知県": ["高知市", "室戸市", "安芸市", "南国市", "土佐市", "須崎市", "宿毛市", "四万十市"],
+            "福岡県": ["北九州市", "福岡市", "大牟田市", "久留米市", "飯塚市", "柳川市", "太宰府市"],
+            "佐賀県": ["佐賀市", "唐津市", "鳥栖市", "伊万里市", "武雄市", "嬉野市"],
+            "長崎県": ["長崎市", "佐世保市", "島原市", "諫早市", "大村市", "平戸市", "五島市"],
+            "熊本県": ["熊本市", "八代市", "人吉市", "荒尾市", "水俣市", "玉名市", "天草市"],
+            "大分県": ["大分市", "別府市", "中津市", "日田市", "佐伯市", "臼杵市", "由布市"],
+            "宮崎県": ["宮崎市", "都城市", "延岡市", "日南市", "小林市", "日向市", "高千穂町"],
+            "鹿児島県": ["鹿児島市", "鹿屋市", "枕崎市", "阿久根市", "指宿市", "奄美市", "霧島市", "屋久島町"],
+            "沖縄県": ["那覇市", "宜野湾市", "石垣市", "浦添市", "名護市", "糸満市", "沖縄市", "宮古島市"]
+        };
+
+        // 初期ロード時
+        window.onload = () => {
+            const today = new Date();
+            document.getElementById('display-date').innerText = today.toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+            changeRegion('kanto');
+            getWeather('東京都');
+        };
+
+        // --- データ生成ロジック ---
+        // 文字列から数値を生成するハッシュ関数（同じ入力なら常に同じ数値を返す）
+        function strToSeed(str) {
+            let hash = 0;
+            for (let i = 0; i < str.length; i++) {
+                const char = str.charCodeAt(i);
+                hash = ((hash << 5) - hash) + char;
+                hash = hash & hash;
+            }
+            return Math.abs(hash);
+        }
+
+        // シード付き乱数生成器
+        function pseudoRandom(seed) {
+            const x = Math.sin(seed++) * 10000;
+            return x - Math.floor(x);
+        }
+        // ------------------------
+
+        function changeRegion(regionKey) {
+            currentRegionKey = regionKey;
+            
+            // タブの強調表示
+            document.querySelectorAll('.region-btn').forEach(btn => {
+                const isMatch = btn.innerText === getRegionDisplayName(regionKey);
+                btn.className = isMatch 
+                    ? "region-btn flex-shrink-0 px-4 py-2 rounded-xl text-xs font-bold area-btn-active transition cursor-pointer"
+                    : "region-btn flex-shrink-0 px-4 py-2 rounded-xl text-xs font-bold area-btn-inactive transition cursor-pointer hover:bg-slate-50";
+            });
+
+            updateNav(getRegionDisplayName(regionKey));
+            showPrefectures(regionKey);
+        }
+
+        function showPrefectures(regionKey) {
+            const selector = document.getElementById('sub-area-selector');
+            selector.innerHTML = '';
+            
+            regions[regionKey].forEach(pref => {
+                const btn = document.createElement('button');
+                btn.innerText = pref;
+                btn.className = "px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-600 border border-slate-200 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 transition shadow-sm";
+                btn.onclick = () => showCities(pref);
+                selector.appendChild(btn);
+            });
+        }
+
+        function showCities(pref) {
+            updateNav(getRegionDisplayName(currentRegionKey), pref);
+            
+            const selector = document.getElementById('sub-area-selector');
+            selector.innerHTML = '';
+
+            const backBtn = document.createElement('button');
+            backBtn.innerHTML = `← ${getRegionDisplayName(currentRegionKey)}に戻る`;
+            backBtn.className = "px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-500 border border-transparent hover:bg-slate-200 transition mr-2";
+            backBtn.onclick = () => {
+                updateNav(getRegionDisplayName(currentRegionKey));
+                showPrefectures(currentRegionKey);
+            };
+            selector.appendChild(backBtn);
+
+            const cities = cityData[pref] || [pref + "庁"];
+
+            cities.forEach(city => {
+                const btn = document.createElement('button');
+                btn.innerText = city;
+                btn.className = "px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-50 text-blue-600 border border-blue-100 hover:bg-blue-600 hover:text-white transition";
+                btn.onclick = () => {
+                    document.getElementById('display-region').innerText = pref;
+                    getWeather(city);
+                };
+                selector.appendChild(btn);
+            });
+        }
+
+        function updateNav(region, pref = null) {
+            const nav = document.getElementById('area-nav');
+            if (!pref) {
+                nav.innerHTML = `<span>${region}</span>`;
+                nav.classList.add('hidden');
+            } else {
+                nav.innerHTML = `<span class="text-slate-400 cursor-pointer hover:text-slate-600" onclick="changeRegion('${currentRegionKey}')">${region}</span> <span class="text-slate-300">/</span> <span class="text-slate-800">${pref}</span>`;
+                nav.classList.remove('hidden');
+            }
+        }
+
+        function getRegionDisplayName(key) {
+            const names = { hokkaido: "北海道", tohoku: "東北", kanto: "関東", chubu: "中部", kinki: "近畿", chugoku: "中国", shikoku: "四国", kyushu: "九州沖縄" };
+            return names[key];
+        }
+
+        function getWeatherBySearch() {
+            const query = document.getElementById('city-input').value.trim();
+            if (!query) return;
+
+            // 1. 都道府県検索
+            let foundPref = null;
+            let foundRegionKey = null;
+
+            for (const [rKey, prefs] of Object.entries(regions)) {
+                // 部分一致も含めて検索
+                const match = prefs.find(p => p === query || (p.includes(query) && query.length >= 2));
+                if (match) {
+                    foundPref = match;
+                    foundRegionKey = rKey;
+                    break;
+                }
+            }
+
+            if (foundPref) {
+                changeRegion(foundRegionKey);
+                showCities(foundPref);
+                getWeather(foundPref);
+                document.getElementById('display-region').innerText = foundPref;
+                return;
+            }
+
+            // 2. 市町村検索
+            let foundCity = null;
+            let parentPref = null;
+
+            for (const [pref, cities] of Object.entries(cityData)) {
+                const match = cities.find(c => c === query || (c.includes(query) && query.length >= 2));
+                if (match) {
+                    foundCity = match;
+                    parentPref = pref;
+                    break;
+                }
+            }
+
+            if (foundCity) {
+                for (const [rKey, prefs] of Object.entries(regions)) {
+                    if (prefs.includes(parentPref)) {
+                        foundRegionKey = rKey;
+                        break;
+                    }
+                }
+                
+                changeRegion(foundRegionKey);
+                showCities(parentPref);
+                
+                updateNav(getRegionDisplayName(foundRegionKey), parentPref);
+                const nav = document.getElementById('area-nav');
+                nav.innerHTML += ` <span class="text-slate-300">/</span> <span class="text-slate-800">${foundCity}</span>`;
+
+                document.getElementById('display-region').innerText = parentPref;
+                getWeather(foundCity);
+                return;
+            }
+
+            // 3. データにない場合 -> エラー表示
+            showErrorState(query);
+        }
+
+        function showErrorState(query) {
+            const displayCity = document.getElementById('display-city');
+            const displayRegion = document.getElementById('display-region');
+            const subSelector = document.getElementById('sub-area-selector');
+            const weatherCard = document.getElementById('weather-card');
+            
+            updateNav("検索結果");
+            
+            displayRegion.innerText = "エラー";
+            displayCity.innerText = "見つかりません";
+            
+            weatherCard.classList.remove('weather-gradient-sunny', 'weather-gradient-cloudy', 'weather-gradient-rainy');
+            weatherCard.classList.add('bg-slate-400');
+            document.getElementById('display-temp').innerText = "--";
+            document.getElementById('display-desc').innerText = "データなし";
+            
+            subSelector.innerHTML = `<div class="w-full bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-xl text-sm font-bold flex items-center gap-2">
+                <span>⚠️</span>
+                「${query}」は見つかりませんでした。リストにある都道府県・市町村名を入力してください。
+            </div>`;
+
+            const resetIds = ['display-humidity', 'display-wind', 'display-rain', 'feels-like'];
+            resetIds.forEach(id => document.getElementById(id).innerText = "--");
+            
+            if (currentChart) {
+                currentChart.destroy();
+                currentChart = null;
+            }
+            document.getElementById('three-hour-forecast').innerHTML = '<p class="text-slate-400 text-sm py-2">データがありません</p>';
+            document.getElementById('forecast-list').innerHTML = '';
+            document.getElementById('ai-advice').innerText = "データが見つからないため、アドバイスを生成できません。";
+        }
+
+        async function getWeather(city) {
+            const weatherCard = document.getElementById('weather-card');
+            weatherCard.classList.remove('bg-slate-400');
+
+            // シード値生成 (都市名 + 今日の日付)
+            const dateStr = new Date().toDateString();
+            const seed = strToSeed(city + dateStr);
+            let s = seed; // インクリメント用
+
+            const rand = () => pseudoRandom(s++);
+            const randInt = (min, max) => Math.floor(rand() * (max - min + 1)) + min;
+
+            const weatherTypes = ["快晴", "曇り", "時々雨", "雷雨", "霧"];
+            const desc = weatherTypes[randInt(0, 4)];
+            const temp = randInt(10, 28);
+
+            const weatherData = {
+                city: city,
+                temp: temp,
+                desc: desc,
+                humidity: randInt(30, 90),
+                wind: randInt(1, 15),
+                rain: randInt(0, 80),
+                feelsLike: temp + (rand() > 0.5 ? 2 : -2)
+            };
+
+            updateUI(weatherData);
+            updateThreeHourForecast(s);
+            updateChart(weatherData.temp, s);
+            updateForecast(s);
+            getAIInsights(weatherData);
+        }
+
+        function updateUI(data) {
+            const ids = ['city', 'temp', 'desc', 'humidity', 'wind', 'rain', 'feels-like'];
+            ids.forEach(id => {
+                const el = document.getElementById(id.includes('display') ? id : 'display-' + id) || document.getElementById(id);
+                if (el) {
+                    if (id === 'temp' || id === 'feels-like') el.innerText = data[id === 'temp' ? 'temp' : 'feelsLike'];
+                    else el.innerText = data[id] + (id === 'humidity' || id === 'rain' ? '%' : id === 'wind' ? 'm/s' : '');
+                }
+            });
+            const card = document.getElementById('weather-card');
+            const icon = document.getElementById('weather-icon');
+            if (card && icon) {
+                card.className = "text-white rounded-[2.5rem] p-8 shadow-xl relative overflow-hidden flex flex-col md:flex-row justify-between items-center transition-all duration-700 ";
+                if (data.desc === "快晴") { card.classList.add('weather-gradient-sunny'); icon.innerText = "☀️"; }
+                else if (data.desc === "曇り" || data.desc === "霧") { card.classList.add('weather-gradient-cloudy'); icon.innerText = "☁️"; }
+                else { card.classList.add('weather-gradient-rainy'); icon.innerText = (data.desc === "雷雨") ? "⛈️" : "🌧️"; }
+            }
+        }
+
+        function updateThreeHourForecast(seed) {
+            const container = document.getElementById('three-hour-forecast');
+            if (!container) return;
+            
+            let s = seed;
+            const randInt = (min, max) => Math.floor(pseudoRandom(s++) * (max - min + 1)) + min;
+
+            const hours = ['今', '3時間後', '6時間後', '9時間後', '12時間後', '15時間後'];
+            const icons = ['☀️', '☁️', '🌧️', '☁️', '☀️', '🌙'];
+            
+            container.innerHTML = hours.map((hour, i) => {
+                const iconIndex = randInt(0, 5);
+                return `
+                <div class="flex flex-col items-center min-w-[60px] space-y-2">
+                    <span class="text-[10px] font-bold text-slate-400 uppercase tracking-tighter">${hour}</span>
+                    <span class="text-2xl">${icons[iconIndex]}</span>
+                    <span class="text-sm font-black text-slate-700">${randInt(15, 25)}°</span>
+                </div>
+            `}).join('');
+        }
+
+        function updateChart(baseTemp, seed) {
+            const ctx = document.getElementById('hourlyChart')?.getContext('2d');
+            if (!ctx) return;
+            if (currentChart) currentChart.destroy();
+
+            let s = seed;
+            const randInt = (min, max) => Math.floor(pseudoRandom(s++) * (max - min + 1)) + min;
+
+            const tempData = Array.from({length: 6}, () => baseTemp + randInt(-3, 3));
+
+            currentChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: ['6時', '9時', '12時', '15時', '18時', '21時'],
+                    datasets: [{
+                        data: tempData,
+                        borderColor: '#3b82f6',
+                        backgroundColor: 'rgba(59, 130, 246, 0.05)',
+                        fill: true,
+                        tension: 0.4,
+                        borderWidth: 3,
+                        pointRadius: 5,
+                        pointBackgroundColor: '#fff',
+                        pointBorderColor: '#3b82f6',
+                        pointHoverRadius: 7
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    layout: { padding: { top: 30, bottom: 10 } },
+                    plugins: {
+                        legend: { display: false },
+                        datalabels: {
+                            align: 'top',
+                            anchor: 'end',
+                            offset: 8,
+                            color: '#1e293b',
+                            font: { weight: 'bold', size: 11 },
+                            formatter: (value) => value + '°'
+                        }
+                    },
+                    scales: {
+                        y: { display: false, grace: '20%' },
+                        x: { grid: { display: false }, ticks: { font: { weight: '500', size: 10 } } }
+                    }
+                }
+            });
+        }
+
+        function updateForecast(seed) {
+            const list = document.getElementById('forecast-list');
+            if (!list) return;
+
+            let s = seed;
+            const randInt = (min, max) => Math.floor(pseudoRandom(s++) * (max - min + 1)) + min;
+
+            const days = ['明日', '明後日', '木曜', '金曜', '土曜'];
+            const icons = ['☀️', '☁️', '🌧️', '☁️', '☀️'];
+
+            list.innerHTML = days.map((day, i) => {
+                const maxT = randInt(20, 28);
+                const minT = maxT - randInt(5, 10);
+                const icon = icons[randInt(0, 4)];
+                return `
+                <div class="flex items-center justify-between py-1">
+                    <span class="text-xs font-bold text-slate-400 w-12">${day}</span>
+                    <span class="text-xl">${icon}</span>
+                    <span class="text-xs font-black text-slate-700">${maxT}° / ${minT}°</span>
+                </div>
+            `}).join('');
+        }
+
+        async function getAIInsights(weather) {
+            const adviceEl = document.getElementById('ai-advice');
+            const loader = document.getElementById('ai-loader');
+            if (loader) loader.classList.remove('hidden');
+            if (adviceEl) adviceEl.classList.add('opacity-10');
+
+            if (!apiKey) {
+                if (loader) loader.classList.add('hidden');
+                if (adviceEl) {
+                    adviceEl.classList.remove('opacity-10');
+                    adviceEl.textContent = "AIアドバイスを表示するには、コード内の `apiKey` にGeminiのAPIキーを設定してください。（デモモード）";
+                }
+                document.getElementById('clothing-index').textContent = "--";
+                document.getElementById('laundry-index').textContent = "--";
+                return;
+            }
+
+            try {
+                const prompt = `${weather.city}は${weather.desc}、${weather.temp}度。100文字で過ごし方をアドバイスし、JSONでadvice, clothing, laundryを返して。`;
+                const response = await fetchWithRetry(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: prompt }] }],
+                        generationConfig: { responseMimeType: "application/json" }
+                    })
+                });
+                const result = await response.json();
+                const data = JSON.parse(result.candidates[0].content.parts[0].text);
+                if (adviceEl) adviceEl.textContent = data.advice;
+                if (document.getElementById('clothing-index')) document.getElementById('clothing-index').textContent = data.clothing;
+                if (document.getElementById('laundry-index')) document.getElementById('laundry-index').textContent = data.laundry;
+            } catch (e) {
+                if (adviceEl) adviceEl.textContent = "予報を確認して快適にお過ごしください。";
+            } finally {
+                if (loader) loader.classList.add('hidden');
+                if (adviceEl) adviceEl.classList.remove('opacity-10');
+            }
+        }
+
+        async function fetchWithRetry(url, options, retries = 3) {
+            for (let i = 0; i < retries; i++) {
+                try {
+                    const response = await fetch(url, options);
+                    if (response.ok) return response;
+                } catch (e) {}
+                await new Promise(r => setTimeout(r, 1000 * (i + 1)));
+            }
+            throw new Error('Failed');
+        }
+    </script>
+</body>
+</html>
